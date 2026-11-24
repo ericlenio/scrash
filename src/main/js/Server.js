@@ -780,7 +780,11 @@ class Server extends http.Server {
           return reject(e);
         }
         if (!granted) {
-          this.#awsGrants.set(grantKey,now+ttl*1000);
+          // the window the user picked when approving (-aws-localhost), 1-9
+          // hours, or the credential lifetime by default
+          const grant=parseInt(field('SCR_AWS_GRANT'),10);
+          const windowSecs=grant>0 && grant<=9*3600 ? grant : ttl;
+          this.#awsGrants.set(grantKey,now+windowSecs*1000);
         }
         // have credentials ready before the aws cli asks, so that its first
         // request is answered at once (see AWS_USABLE_MS)

@@ -12,9 +12,18 @@
 #
 # the file sits next to $SCR_TMPDIR rather than in it: a remote request ssh's
 # back here, and that shell force-clears $SCR_TMPDIR (-clear-cache), which would
-# delete the flag midway through the very request it is meant to approve
+# delete the flag midway through the very request it is meant to approve.
+#
+# a digit in the file stands in for the user pressing 1-9 in a dialog that offers
+# an approval window ($SCR_CONFIRM_WINDOW), as the real one passes it back
 -pw-confirm() {
-  [ -f "$SCR_TMPDIR-pw-confirm-approve" ]
+  local f="$SCR_TMPDIR-pw-confirm-approve" hours=
+  SCR_CONFIRM_APPROVED_HOURS=
+  [ -f "$f" ] || return 1
+  read -r hours < "$f" || true
+  if [ "${SCR_CONFIRM_WINDOW:-}" ] && [[ "$hours" =~ ^[1-9]$ ]]; then
+    SCR_CONFIRM_APPROVED_HOURS=$hours
+  fi
 }
 
 # test double for -aws-session-token (bash-functions-localhost), which would call

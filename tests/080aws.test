@@ -71,6 +71,7 @@ out=$(-ssh-aws 'AWS_PROFILE=scrash-test aws s3 ls; aws --profile=scrash-test ec2
 [[ $out = *"args=s3 ls"* ]]
 [[ $out = *"args=ec2 describe-instances"* ]]
 [ $(grep -c "creds={$good_creds" <<< "$out") = 2 ]
+rm -f $sts_calls
 
 # a script running under "set -u" gets the wrapper too, since it is exported:
 # it must not die with "unbound variable" (AWS_ACCESS_KEY_ID, STY, ...), for
@@ -158,6 +159,29 @@ done
 # without a signature the server says nothing at all
 rc=0; curl -f -s "http://127.0.0.1:$SCR_PORT/scr-get-aws-token?args64=$(-serialize-args scrash-test)" >/dev/null 2>&1 || rc=$?
 [ $rc = 22 ]
+
+# the user decides how long the session goes unasked: the credential lifetime by
+# default, or 1-9 hours picked in the dialog. either way the credentials keep
+# their own lifetime, and a session already approved is not asked at all
+aws_grant() {
+  local out
+  out=$(SCR_AWS_PREAPPROVED=$1 -aws-localhost -A "$(-serialize-args scrash-test)") || return 1
+  [[ $out = *"SCR_AWS_TTL=3600"* ]] || return 1
+  [[ $out =~ SCR_AWS_GRANT=([0-9]+) ]] && echo "${BASH_REMATCH[1]}"
+}
+touch $pw_approve_flag
+[ "$(aws_grant '')" = 3600 ]
+echo 4 > $pw_approve_flag
+[ "$(aws_grant '')" = 14400 ]
+[ "$(aws_grant 1)" = 3600 ]
+echo x > $pw_approve_flag
+[ "$(aws_grant '')" = 3600 ]
+# ...and the server holds the session to the window picked: approved for 4
+# hours, it carries on unasked once approval is withdrawn
+echo 4 > $pw_approve_flag
+out=$(-ssh-aws "aws --profile scrash-test s3 ls; rm $pw_approve_flag; aws --profile scrash-test s3 ls")
+[ $(grep -c "creds={$good_creds" <<< "$out") = 2 ]
+rm -f $sts_calls
 
 # and a request the local user does not approve gets nothing either
 rm -f $pw_approve_flag

@@ -204,7 +204,8 @@
 # approval covers a session: default 3600, at least 1800, because the aws cli
 # starts refreshing credentials 15 minutes before they expire
 -aws-localhost() {
-  local opt OPTIND args profile p allowed=0 ttl=${SCR_AWS_REMOTE_TTL:-3600} region
+  local opt OPTIND args profile p allowed=0 ttl=${SCR_AWS_REMOTE_TTL:-3600} region grant \
+    SCR_CONFIRM_APPROVED_HOURS=
   while builtin getopts "A:" opt; do
     case $opt in
       (A)
@@ -243,16 +244,26 @@
   # user approved this same request from this same session less than $ttl
   # seconds ago; it always sets it, empty or not, so an inherited value cannot
   # get through
-  if [ "$SCR_AWS_PREAPPROVED" != 1 ] &&
-    ! SCR_CONFIRM_KIND="AWS credential" -pw-confirm "aws profile $profile for session ${SCR_REMOTE_SID:-unknown}: every command it starts in the next $((ttl/60)) minutes"; then
-    echo "$FUNCNAME: remote aws credential request denied" >&2
-    return 1
+  #
+  # the approval window defaults to $ttl, but the user can pick 1-9 hours in the
+  # dialog instead (a job that runs for hours, starting a new aws command per
+  # step). that only decides how long the session goes unasked; the credentials
+  # still last $ttl and are refreshed as ever
+  grant=$ttl
+  if [ "$SCR_AWS_PREAPPROVED" != 1 ]; then
+    if ! SCR_CONFIRM_KIND="AWS credential" SCR_CONFIRM_WINDOW="$((ttl/60)) minutes" \
+      -pw-confirm "aws profile $profile for session ${SCR_REMOTE_SID:-unknown}: every command it starts in the approved window"; then
+      echo "$FUNCNAME: remote aws credential request denied" >&2
+      return 1
+    fi
+    [ "$SCR_CONFIRM_APPROVED_HOURS" ] && grant=$((SCR_CONFIRM_APPROVED_HOURS*3600))
   fi
   region=$(-aws-profile-region "$profile") || region=
   printf '%s\n' \
     "SCR_AWS_PROFILE=$profile" \
     "AWS_DEFAULT_REGION=$region" \
-    "SCR_AWS_TTL=$ttl"
+    "SCR_AWS_TTL=$ttl" \
+    "SCR_AWS_GRANT=$grant"
 }
 
 # the region configured for local aws profile $1, if any
@@ -287,8 +298,15 @@
 # deny. Args are the (untrusted, remote-supplied) -pw arguments; they are
 # stripped to printable characters so they cannot spoof the prompt. Only ever
 # runs locally (it is in SCR_LOCALHOST_FUNCS).
+#
+# With $SCR_CONFIRM_WINDOW set to a default window (text such as "60 minutes"),
+# the dialog also offers keys 1-9 to approve for that many hours instead; the
+# choice comes back in SCR_CONFIRM_APPROVED_HOURS (empty for plain y), which is
+# reset on every call
 -pw-confirm() {
-  local timeout=${SCR_REMOTE_PW_CONFIRM_TIMEOUT:-30} dir fifo label decision=deny kind=${SCR_CONFIRM_KIND:-password}
+  local timeout=${SCR_REMOTE_PW_CONFIRM_TIMEOUT:-30} dir fifo label decision=deny hours= \
+    kind=${SCR_CONFIRM_KIND:-password}
+  SCR_CONFIRM_APPROVED_HOURS=
   if [ -z "$STY" ]; then
     echo "$FUNCNAME: no screen session (STY unset); denying" >&2
     return 1
@@ -305,10 +323,13 @@
   # new window like every other scrash function -- same bash -c '"$@"' idiom
   # Server.js uses)
   env screen -X screen -t scrash-approval \
-    bash -c '"$@"' -- -pw-confirm-dialog "$fifo" "$timeout" "$label" "$kind"
-  read -r -t $((timeout+5)) decision < "$fifo" || decision=deny
+    bash -c '"$@"' -- -pw-confirm-dialog "$fifo" "$timeout" "$label" "$kind" "${SCR_CONFIRM_WINDOW:-}"
+  read -r -t $((timeout+5)) decision hours < "$fifo" || decision=deny
   rm -rf "$dir"
-  [ "$decision" = approve ]
+  [ "$decision" = approve ] || return 1
+  if [ "${SCR_CONFIRM_WINDOW:-}" ] && [[ "$hours" =~ ^[1-9]$ ]]; then
+    SCR_CONFIRM_APPROVED_HOURS=$hours
+  fi
 }
 
 # Runs inside the gnu screen window opened by Server.js #alert. Shows the alert
@@ -347,9 +368,10 @@ EOF
 
 # Runs inside the fresh gnu screen window opened by -pw-confirm: shows the
 # request, reads y/N with its own timeout, and writes the decision back over
-# the fifo. Args: fifo timeout label [kind]
+# the fifo. Args: fifo timeout label [kind [default-window]]; given a
+# default-window, keys 1-9 approve for that many hours ("approve N")
 -pw-confirm-dialog() {
-  local fifo="$1" timeout="$2" label="$3" kind="${4:-password}" ans
+  local fifo="$1" timeout="$2" label="$3" kind="${4:-password}" window="$5" ans
   clear 2>/dev/null || true
   printf '%s\n' \
     '============================================================' \
@@ -362,10 +384,22 @@ EOF
   # bold + bright yellow so the requested key stands out; safe to wrap in escapes
   # because -pw-confirm already stripped the label to printable characters
   printf '\n  request: \033[1;93m%s\033[0m\n\n' "$label"
-  printf 'Press y within %ss to APPROVE; anything else (or timeout) DENIES: ' "$timeout"
+  if [ "$window" ]; then
+    printf '%s\n' \
+      "Within ${timeout}s press:" \
+      "  y    to APPROVE for $window" \
+      '  1-9  to APPROVE for that many hours' \
+      '  anything else (or timeout) DENIES'
+    printf ': '
+  else
+    printf 'Press y within %ss to APPROVE; anything else (or timeout) DENIES: ' "$timeout"
+  fi
   if read -r -t "$timeout" -n1 ans && [[ "$ans" =~ ^[Yy]$ ]]; then
     printf '\napprove\n'
     printf 'approve\n' > "$fifo"
+  elif [ "$window" ] && [[ "$ans" =~ ^[1-9]$ ]]; then
+    printf '\napprove for %s hour(s)\n' "$ans"
+    printf 'approve %s\n' "$ans" > "$fifo"
   else
     printf '\ndeny\n'
     printf 'deny\n' > "$fifo"

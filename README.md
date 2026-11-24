@@ -172,9 +172,13 @@ no config file is needed there.
 One approval covers that remote session and profile for `SCR_AWS_REMOTE_TTL`
 (an hour by default): every aws command the session starts in that time,
 including from subshells, pipelines and scripts, goes ahead without asking
-again. The window runs from the approval and is not extended by later commands;
-a command that is already running carries on regardless. Another session, a
-further ssh hop or another profile is asked about separately.
+again. For a longer job (one that starts a new aws command per step, say, and
+runs for hours) press 1-9 in the approval window instead of y to cover the
+session for that many hours; the credentials themselves still last only
+`SCR_AWS_REMOTE_TTL` and are refreshed as usual. The window runs from the
+approval and is not extended by later commands; a command that is already
+running carries on regardless. Another session, a further ssh hop or another
+profile is asked about separately.
 
 This only happens for the profiles you list in `$HOME/.config/scrash/config`;
 any other `aws` command on a remote host runs the real aws cli untouched, so a
