@@ -1809,13 +1809,14 @@ EOF
     while builtin getopts $opts opt; do
       case $opt in
         (h)
-          echo "usage: $(basename $0) [-e pkg [...]][-l][-d][-a A][-m M][-s S][-b] [$codenames]"
+          echo "run a tart VM"
+          echo "usage: ${FUNCNAME[2]} [-e pkg ...][-l][-d][-m M][-s S][-b] [$codenames]"
           echo "-m: RAM size in MB"
           echo "-s: disk size in GB"
           echo "-d: use DHCP to acquire an IP address"
           echo "-l: install LincDoc ($VM_LINCDOC_BRANCH)"
           echo "-e: space-separated list of extra packages to be installed (default=${VM_EXTRA_PACKAGES[*]})"
-          echo "-b: run qemu in the background (headless mode)"
+          echo "-b: run tart in the background (headless mode)"
           exit
           ;;
         (m)
