@@ -259,15 +259,33 @@
   # here too -- it is not a secret, but it names this key, and the two have to be
   # picked up together or not at all
   local SCR_STY_SEED=$SCR_TMPDIR/$seed_prefix$session_id
-  local old_env old_env_id umask_save
-  if [ -z "$SUDO_USER" ]; then
-    for old_env in $SCR_TMPDIR/$file_prefix*; do
-      if [[ $old_env =~ $file_prefix([:alnum:].*) ]]; then
-        old_env_id=${BASH_REMATCH[1]}
-        if ! screen -ls | grep -q $old_env_id; then
-          rm -f $old_env $SCR_TMPDIR/$seed_prefix$old_env_id
-          echo "removed old fifo: $old_env" >&2
-        fi
+  local old_env old_env_id umask_save screen_ls
+  # sweep out the env and seed files of sessions that are gone. the id is pulled
+  # out with a parameter expansion, not a regex: =~ patterns are quoted
+  # differently on the bash 3.2 we still support, and the regex that used to be
+  # here ([:alnum:] without the outer brackets) never matched an id at all, so
+  # nothing was ever removed.
+  #
+  # a session counts as alive when screen -ls lists it as ".<id>" followed by a
+  # blank (screen prints "<pid>.<id>\t(Attached)"), so one id cannot keep
+  # another alive by being a substring of it. the listing is only trusted when
+  # it names the session we were called for: an empty or failed one would
+  # otherwise read as "every session is gone" and take the live files with it.
+  # a made-up $STY (the tests use one) is simply never listed, so it skips the
+  # sweep
+  if [ -z "$SUDO_USER" ] && screen_ls=$(env screen -ls 2>/dev/null; true) &&
+    [[ $screen_ls == *".$session_id"[[:blank:]]* ]]; then
+    for old_env in "$SCR_TMPDIR/$file_prefix"*; do
+      [ -f "$old_env" ] || continue
+      old_env_id=${old_env##*/$file_prefix}
+      # ids are ours ("scr-" and random alphanumerics); a name that is anything
+      # else was not written by us, so it is left alone rather than handed to rm
+      case $old_env_id in
+        (''|*[!A-Za-z0-9-]*) continue ;;
+      esac
+      if [[ $screen_ls != *".$old_env_id"[[:blank:]]* ]]; then
+        rm -f "$old_env" "$SCR_TMPDIR/$seed_prefix$old_env_id"
+        echo "$FUNCNAME: removed env file of ended screen session $old_env_id" >&2
       fi
     done
   fi

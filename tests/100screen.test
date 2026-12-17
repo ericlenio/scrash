@@ -62,6 +62,24 @@ done
 rm -f $sty_env
 [ "$(-screen-argv -r $screen_sty)" = " [-r] [$screen_sty]" ]
 [ ! -e $sty_env ]
+
+# -screen-env sweeps out the files of sessions that have ended, and only those.
+# the dead id is a prefix of the live one, so a substring match would keep it
+dead_sty=${resume_sty%?}
+dead_env=$SCR_TMPDIR/scr-sty-env-$dead_sty
+dead_seed=$SCR_TMPDIR/scr-sty-seed-$dead_sty
+printf "SCR_PORT='1'\n" > $dead_env
+printf "SCR_SEED='x'\n" > $dead_seed
+-screen-env -S $resume_sty -u 2>/dev/null
+[ ! -e $dead_env ]
+[ ! -e $dead_seed ]
+[ -e $sty_env ]
+# ... but not when the listing does not name the session we were called for:
+# that listing cannot be trusted to say which sessions are alive
+printf "SCR_PORT='1'\n" > $dead_env
+-screen-env -S scr-notlisted -p >/dev/null 2>&1
+[ -e $dead_env ]
+rm -f $dead_env $SCR_TMPDIR/scr-sty-env-scr-notlisted
 screen -S $resume_sty -X quit
 rm -rf $screen_stub_dir
 
